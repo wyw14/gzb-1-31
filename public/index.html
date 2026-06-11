@@ -50,9 +50,14 @@
           typeof Chart !== 'undefined') {
         var loading = document.getElementById('loading');
         if (loading) loading.style.display = 'none';
-        var script = document.createElement('script');
-        script.src = '/app.js';
-        document.body.appendChild(script);
+        var careStatusScript = document.createElement('script');
+        careStatusScript.src = '/careStatus.js';
+        careStatusScript.onload = function() {
+          var script = document.createElement('script');
+          script.src = '/app.js';
+          document.body.appendChild(script);
+        };
+        document.body.appendChild(careStatusScript);
       } else if (window.loadError) {
         var loading = document.getElementById('loading');
         if (loading) {

@@ -4,6 +4,7 @@ const bodyParser = require('body-parser');
 const multer = require('multer');
 const fs = require('fs');
 const path = require('path');
+const careCalc = require('./careCalculator');
 
 const app = express();
 const PORT = process.env.PORT || 3002;
@@ -42,20 +43,6 @@ const writeJSON = (filename, data) => {
 };
 
 const generateId = () => Date.now().toString(36) + Math.random().toString(36).substr(2);
-
-const calculateNextCare = (plant) => {
-  const now = new Date();
-  const lastWatering = plant.lastWatering ? new Date(plant.lastWatering) : now;
-  const lastFertilizing = plant.lastFertilizing ? new Date(plant.lastFertilizing) : now;
-  
-  const nextWatering = new Date(lastWatering.getTime() + plant.wateringCycle * 24 * 60 * 60 * 1000);
-  const nextFertilizing = new Date(lastFertilizing.getTime() + plant.fertilizingCycle * 24 * 60 * 60 * 1000);
-  
-  return {
-    nextWatering: nextWatering.toISOString(),
-    nextFertilizing: nextFertilizing.toISOString()
-  };
-};
 
 const pestsKnowledge = [
   {
@@ -145,7 +132,7 @@ app.get('/api/plants', (req, res) => {
   let plants = readJSON('plants.json');
   
   plants = plants.map(plant => {
-    const nextCare = calculateNextCare(plant);
+    const nextCare = careCalc.calculateNextCare(plant);
     return { ...plant, ...nextCare };
   });
   
@@ -170,7 +157,7 @@ app.post('/api/plants', (req, res) => {
   plants.push(newPlant);
   writeJSON('plants.json', plants);
   
-  const nextCare = calculateNextCare(newPlant);
+  const nextCare = careCalc.calculateNextCare(newPlant);
   res.json({ ...newPlant, ...nextCare });
 });
 
@@ -183,7 +170,7 @@ app.put('/api/plants/:id', (req, res) => {
   plants[index] = { ...plants[index], ...req.body, updatedAt: new Date().toISOString() };
   writeJSON('plants.json', plants);
   
-  const nextCare = calculateNextCare(plants[index]);
+  const nextCare = careCalc.calculateNextCare(plants[index]);
   res.json({ ...plants[index], ...nextCare });
 });
 
@@ -219,7 +206,7 @@ app.post('/api/plants/:id/water', (req, res) => {
   });
   writeJSON('care-records.json', careRecords);
   
-  const nextCare = calculateNextCare(plants[index]);
+  const nextCare = careCalc.calculateNextCare(plants[index]);
   res.json({ ...plants[index], ...nextCare });
 });
 
@@ -244,7 +231,7 @@ app.post('/api/plants/:id/fertilize', (req, res) => {
   });
   writeJSON('care-records.json', careRecords);
   
-  const nextCare = calculateNextCare(plants[index]);
+  const nextCare = careCalc.calculateNextCare(plants[index]);
   res.json({ ...plants[index], ...nextCare });
 });
 
@@ -326,23 +313,8 @@ app.get('/api/statistics', (req, res) => {
   
   const recentRecords = careRecords.filter(r => new Date(r.date) >= thirtyDaysAgo);
   
-  let overdueCount = 0;
-  let upcomingCount = 0;
-  const sevenDaysLater = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-  
-  plants.forEach(plant => {
-    const nextCare = calculateNextCare(plant);
-    const nextWatering = new Date(nextCare.nextWatering);
-    const nextFertilizing = new Date(nextCare.nextFertilizing);
-    
-    if (nextWatering < now || nextFertilizing < now) {
-      overdueCount++;
-    }
-    if ((nextWatering >= now && nextWatering <= sevenDaysLater) ||
-        (nextFertilizing >= now && nextFertilizing <= sevenDaysLater)) {
-      upcomingCount++;
-    }
-  });
+  const overdueCount = careCalc.calculateOverdueCount(plants, now);
+  const upcomingCount = careCalc.calculateUpcomingCount(plants, now);
   
   const difficultyStats = {};
   plants.forEach(p => {
@@ -521,43 +493,7 @@ app.get('/api/report/yearly', (req, res) => {
 app.get('/api/notifications', (req, res) => {
   const plants = readJSON('plants.json');
   const now = new Date();
-  const threeDaysLater = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
-  
-  const notifications = [];
-  
-  plants.forEach(plant => {
-    const nextCare = calculateNextCare(plant);
-    const nextWatering = new Date(nextCare.nextWatering);
-    const nextFertilizing = new Date(nextCare.nextFertilizing);
-    
-    if (nextWatering <= threeDaysLater) {
-      const isOverdue = nextWatering < now;
-      notifications.push({
-        id: `water-${plant.id}`,
-        plantId: plant.id,
-        plantName: plant.name,
-        type: 'watering',
-        date: nextCare.nextWatering,
-        isOverdue,
-        message: `${plant.name} ${isOverdue ? '已过期' : '需要'}浇水`
-      });
-    }
-    
-    if (nextFertilizing <= threeDaysLater) {
-      const isOverdue = nextFertilizing < now;
-      notifications.push({
-        id: `fert-${plant.id}`,
-        plantId: plant.id,
-        plantName: plant.name,
-        type: 'fertilizing',
-        date: nextCare.nextFertilizing,
-        isOverdue,
-        message: `${plant.name} ${isOverdue ? '已过期' : '需要'}施肥`
-      });
-    }
-  });
-  
-  notifications.sort((a, b) => new Date(a.date) - new Date(b.date));
+  const notifications = careCalc.generateNotifications(plants, now);
   res.json(notifications);
 });
 

@@ -1,6 +1,11 @@
 const { createApp, ref, reactive, computed, onMounted, onUnmounted, watch, nextTick } = Vue;
 const { ElMessage, ElMessageBox, ElNotification } = ElementPlus;
 
+const careStatus = window.careStatus;
+const { getDaysDiff, formatDate, getPlantStatus, getPlantUrgency, getStatusText, 
+        getStatusTagType, getDateTagType, groupNotifications, getNotificationClass,
+        getNotificationGroup, THRESHOLDS } = careStatus;
+
 const API_BASE = '';
 
 const api = {
@@ -81,31 +86,6 @@ const api = {
     const res = await fetch(`${API_BASE}/api/report/yearly?year=${year}`);
     return res.json();
   }
-};
-
-const formatDate = (dateStr) => {
-  if (!dateStr) return '-';
-  const date = new Date(dateStr);
-  const now = new Date();
-  const diff = date - now;
-  const days = Math.ceil(diff / (1000 * 60 * 60 * 24));
-  
-  const formatStr = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-  
-  if (days === 0) return `${formatStr} (今天)`;
-  if (days === 1) return `${formatStr} (明天)`;
-  if (days === -1) return `${formatStr} (昨天)`;
-  if (days > 1 && days <= 7) return `${formatStr} (${days}天后)`;
-  if (days < -1 && days >= -7) return `${formatStr} (${Math.abs(days)}天前)`;
-  return formatStr;
-};
-
-const getDaysDiff = (dateStr) => {
-  if (!dateStr) return 0;
-  const date = new Date(dateStr);
-  const now = new Date();
-  const diff = date - now;
-  return Math.ceil(diff / (1000 * 60 * 60 * 24));
 };
 
 const difficultyOptions = [
@@ -383,11 +363,7 @@ const Dashboard = {
     };
 
     const getUrgentPlants = computed(() => {
-      return plants.value.filter(p => {
-        const daysToWater = getDaysDiff(p.nextWatering);
-        const daysToFertilize = getDaysDiff(p.nextFertilizing);
-        return daysToWater <= 0 || daysToFertilize <= 0 || daysToWater <= 3 || daysToFertilize <= 3;
-      }).slice(0, 5);
+      return plants.value.filter(p => getPlantUrgency(p).isUrgent).slice(0, 5);
     });
 
     onMounted(() => {
@@ -401,6 +377,7 @@ const Dashboard = {
       getUrgentPlants,
       formatDate,
       getDaysDiff,
+      getDateTagType,
       emit
     };
   },
@@ -492,14 +469,14 @@ const Dashboard = {
           <el-table-column prop="species" label="品种" width="150" />
           <el-table-column label="下次浇水">
             <template #default="{ row }">
-              <el-tag :type="getDaysDiff(row.nextWatering) <= 0 ? 'danger' : getDaysDiff(row.nextWatering) <= 3 ? 'warning' : 'success'">
+              <el-tag :type="getDateTagType(row.nextWatering)">
                 {{ formatDate(row.nextWatering) }}
               </el-tag>
             </template>
           </el-table-column>
           <el-table-column label="下次施肥">
             <template #default="{ row }">
-              <el-tag :type="getDaysDiff(row.nextFertilizing) <= 0 ? 'danger' : getDaysDiff(row.nextFertilizing) <= 3 ? 'warning' : 'success'">
+              <el-tag :type="getDateTagType(row.nextFertilizing)">
                 {{ formatDate(row.nextFertilizing) }}
               </el-tag>
             </template>
@@ -689,18 +666,7 @@ const PlantManagement = {
       }
     };
 
-    const getPlantStatus = (plant) => {
-      const daysToWater = getDaysDiff(plant.nextWatering);
-      const daysToFertilize = getDaysDiff(plant.nextFertilizing);
-      if (daysToWater < 0 || daysToFertilize < 0) return 'overdue';
-      if (daysToWater <= 3 || daysToFertilize <= 3) return 'warning';
-      return 'healthy';
-    };
 
-    const getStatusText = (status) => {
-      const map = { healthy: '状态良好', warning: '即将到期', overdue: '已过期' };
-      return map[status] || status;
-    };
 
     const getDifficultyLabel = (difficulty) => {
       const opt = difficultyOptions.find(o => o.value === difficulty);
@@ -803,6 +769,7 @@ const PlantManagement = {
       getLightLabel,
       formatDate,
       getDaysDiff,
+      getDateTagType,
       openPhotoDialog,
       handlePhotoUpload,
       handlePhotoDelete,
@@ -862,13 +829,13 @@ const PlantManagement = {
                 <div class="plant-card-care">
                   <div class="plant-card-care-item">
                     <span>💧 下次浇水</span>
-                    <el-tag size="small" :type="getDaysDiff(plant.nextWatering) <= 0 ? 'danger' : getDaysDiff(plant.nextWatering) <= 3 ? 'warning' : 'success'">
+                    <el-tag size="small" :type="getDateTagType(plant.nextWatering)">
                       {{ formatDate(plant.nextWatering) }}
                     </el-tag>
                   </div>
                   <div class="plant-card-care-item">
                     <span>🌾 下次施肥</span>
-                    <el-tag size="small" :type="getDaysDiff(plant.nextFertilizing) <= 0 ? 'danger' : getDaysDiff(plant.nextFertilizing) <= 3 ? 'warning' : 'success'">
+                    <el-tag size="small" :type="getDateTagType(plant.nextFertilizing)">
                       {{ formatDate(plant.nextFertilizing) }}
                     </el-tag>
                   </div>
@@ -1064,27 +1031,13 @@ const NotificationPage = {
       }
     };
 
-    const getNotificationClass = (n) => {
-      if (n.isOverdue) return 'overdue';
-      const days = getDaysDiff(n.date);
-      if (days <= 1) return 'warning';
-      return 'upcoming';
-    };
-
     const getNotificationIcon = (n) => {
       if (n.type === 'watering') return '💧';
       return '🌾';
     };
 
     const groupedNotifications = computed(() => {
-      const overdue = props.notifications.filter(n => n.isOverdue);
-      const today = props.notifications.filter(n => !n.isOverdue && getDaysDiff(n.date) <= 1);
-      const upcoming = props.notifications.filter(n => !n.isOverdue && getDaysDiff(n.date) > 1);
-      return [
-        { title: '已过期', items: overdue, type: 'overdue' },
-        { title: '今天', items: today, type: 'today' },
-        { title: '即将到来', items: upcoming, type: 'upcoming' }
-      ].filter(g => g.items.length > 0);
+      return groupNotifications(props.notifications);
     });
 
     return {
